@@ -269,3 +269,13 @@ Listar ocorrências abertas com `bloqueante=true`, prazo, severidade, responsáv
 1. Foram localizadas funções e visões para relatórios de saldos e pedidos, mas os contratos de filtros, paginação, indicadores e exportação precisam ser conferidos na camada de aplicação.
 2. Não foi confirmada uma operação específica de exportação do módulo com limite, autorização e registro de auditoria.
 3. A implementação da interface continua pendente porque o frontend do projeto não está anexado nesta sessão.
+
+## Atualização da Fase 0 — verificação do backend remoto
+
+Em 14/12/2026, o projeto Supabase `qgkjnzcqjhhqdgxmvtew` foi consultado diretamente. As RPCs de criação de pedido, edição de itens, devolução para ajuste, entrega idempotente, resolução de ocorrência, atualização de previsão, conciliação idempotente, ajuste de saldo, resposta de devolução, solicitação e decisão de estorno, relatórios e exportação auditada existem no banco remoto.
+
+Também foram confirmadas as tabelas `pedidos_devolucoes`, `pedidos_estornos`, `pedidos_ocorrencias`, `pedidos_reservas`, `pedidos_eventos`, `compras_eventos_auditoria` e `auditoria_exportacoes`. As 32 tarefas do catálogo `municipal_module_tasks` estão ativas.
+
+As lacunas técnicas foram corrigidas para: persistência do contexto de jornada; idempotência das operações que ainda não possuem variante com `request_id`; hardening da RPC de atualização de previsão; criação de uma RPC pública para liberar reserva; sincronização entre as migrations versionadas localmente e as funções existentes no banco remoto.
+
+O detalhe completo da verificação, incluindo assinaturas, entidades e dependências, está em `docs/compras-context-pack.md` e `docs/compras-dependencias-fase-0.md`.
