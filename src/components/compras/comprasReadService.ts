@@ -129,7 +129,14 @@ export type ComprasOccurrence = {
   descricao: string
   resolvida: boolean
   created_at: string
+  bloqueante: boolean
+  resolucao: string | null
 }
+
+export type ComprasReservation = { id: string; item_pedido_id: number; item_ata_id: number; quantidade: number; valor: number; status: string; criada_em: string; liberada_em: string | null; motivo_liberacao: string | null }
+export type ComprasReturn = { id: string; status: string; justificativa: string; resposta_justificativa: string | null; criado_em: string; itens: { item_pedido_id: number; quantidade_original: number; quantidade_sugerida: number }[] }
+export type ComprasRefund = { id: number; status: string; justificativa: string; solicitado_em: string; decidido_em: string | null; observacao_decisao: string | null; itens: { item_pedido_id: number; item_ata_id: number; quantidade: number; valor_unitario: number; valor_total: number | null }[] }
+export type ComprasDeliveryItem = { id: string; entrega_id: string; item_pedido_id: number; quantidade: number }
 
 export type ComprasReportData = {
   contratos: { total: number; vigentes: number; proximosVencimento: number }
@@ -183,6 +190,11 @@ export type ComprasOrderDetail = {
   events: ComprasOrderEvent[]
   deliveries: ComprasDelivery[]
   occurrences: ComprasOccurrence[]
+  reservations: ComprasReservation[]
+  returns: ComprasReturn[]
+  refunds: ComprasRefund[]
+  deliveryItems: ComprasDeliveryItem[]
+  data_prevista_entrega: string | null
   pagination: {
     items: ComprasDetailPage<ComprasOrderItem>
     events: ComprasDetailPage<ComprasOrderEvent>
@@ -306,14 +318,18 @@ export async function loadComprasOrderDetail(
   if (!supabase) throw new Error('O serviço de dados não está configurado.')
   const safePageSize = Math.max(1, Math.min(100, Math.trunc(pageSize)))
   const page = (key: keyof typeof pages) => Math.max(1, Math.trunc(pages[key] || 1))
-  let orderQuery = supabase.from('pedidos').select('id,municipio_id,numero_pedido,numero_requisicao,ata_id,status,status_aprovacao,data_solicitacao,observacoes,justificativa,local_entrega,valor_total,unidade_id,unidade_organizacional_id,data_aprovacao,observacao_aprovacao,created_at,updated_at').eq('id', pedidoId)
+  let orderQuery = supabase.from('pedidos').select('id,municipio_id,numero_pedido,numero_requisicao,ata_id,status,status_aprovacao,data_solicitacao,data_prevista_entrega,observacoes,justificativa,local_entrega,valor_total,unidade_id,unidade_organizacional_id,data_aprovacao,observacao_aprovacao,created_at,updated_at').eq('id', pedidoId)
   const itemsQuery = supabase.from('itens_pedido').select('id,item_ata_id,lote_numero,quantidade_solicitada,valor_unitario,valor_total', { count: 'exact' }).eq('pedido_id', pedidoId).order('id', { ascending: true }).range((page('items') - 1) * safePageSize, page('items') * safePageSize - 1)
   const eventsQuery = supabase.from('pedidos_eventos').select('id,evento,status_anterior,status_novo,justificativa,ocorrido_em,metadados', { count: 'exact' }).eq('pedido_id', pedidoId).order('ocorrido_em', { ascending: false }).order('id', { ascending: false }).range((page('events') - 1) * safePageSize, page('events') * safePageSize - 1)
   const deliveriesQuery = supabase.from('pedidos_entregas').select('id,numero,data_entrega,tipo,documento_referencia,observacao', { count: 'exact' }).eq('pedido_id', pedidoId).order('numero', { ascending: false }).range((page('deliveries') - 1) * safePageSize, page('deliveries') * safePageSize - 1)
-  const occurrencesQuery = supabase.from('pedidos_ocorrencias').select('id,tipo,severidade,descricao,resolvida,created_at', { count: 'exact' }).eq('pedido_id', pedidoId).order('created_at', { ascending: false }).order('id', { ascending: false }).range((page('occurrences') - 1) * safePageSize, page('occurrences') * safePageSize - 1)
+  const occurrencesQuery = supabase.from('pedidos_ocorrencias').select('id,tipo,severidade,descricao,resolvida,bloqueante,resolucao,created_at', { count: 'exact' }).eq('pedido_id', pedidoId).order('created_at', { ascending: false }).order('id', { ascending: false }).range((page('occurrences') - 1) * safePageSize, page('occurrences') * safePageSize - 1)
+  const reservationsQuery = supabase.from('pedidos_reservas').select('id,item_pedido_id,item_ata_id,quantidade,valor,status,criada_em,liberada_em,motivo_liberacao').eq('pedido_id', pedidoId).order('criada_em', { ascending: false }).limit(100)
+  const returnsQuery = supabase.from('pedidos_devolucoes').select('id,status,justificativa,resposta_justificativa,criado_em,pedidos_devolucoes_itens(item_pedido_id,quantidade_original,quantidade_sugerida)').eq('pedido_id', pedidoId).order('criado_em', { ascending: false }).limit(20)
+  const refundsQuery = supabase.from('pedidos_estornos').select('id,status,justificativa,solicitado_em,decidido_em,observacao_decisao,pedidos_estornos_itens(item_pedido_id,item_ata_id,quantidade,valor_unitario,valor_total)').eq('pedido_id', pedidoId).order('solicitado_em', { ascending: false }).limit(20)
+  const deliveryItemsQuery = supabase.from('pedidos_entregas_itens').select('id,entrega_id,item_pedido_id,quantidade').eq('pedido_id', pedidoId).limit(200)
   if (municipalityId) orderQuery = orderQuery.eq('municipio_id', municipalityId)
-  const [order, items, events, deliveries, occurrences] = await Promise.all([orderQuery.limit(1).maybeSingle(), itemsQuery, eventsQuery, deliveriesQuery, occurrencesQuery])
-  const failure = [order.error, items.error, events.error, deliveries.error, occurrences.error].find(Boolean)
+  const [order, items, events, deliveries, occurrences, reservations, returns, refunds, deliveryItems] = await Promise.all([orderQuery.limit(1).maybeSingle(), itemsQuery, eventsQuery, deliveriesQuery, occurrencesQuery, reservationsQuery, returnsQuery, refundsQuery, deliveryItemsQuery])
+  const failure = [order.error, items.error, events.error, deliveries.error, occurrences.error, reservations.error, returns.error, refunds.error, deliveryItems.error].find(Boolean)
   if (failure) throw new Error(failure.message)
   if (!order.data) throw new Error('Pedido não encontrado ou fora do escopo autorizado.')
   const detailPage = <T,>(result: { data: T[] | null; count: number | null }, requestedPage: number): ComprasDetailPage<T> => {
@@ -325,7 +341,7 @@ export async function loadComprasOrderDetail(
   const eventPage = detailPage(events, page('events'))
   const deliveryPage = detailPage(deliveries, page('deliveries'))
   const occurrencePage = detailPage(occurrences, page('occurrences'))
-  return { ...(order.data as unknown as Omit<ComprasOrderDetail, 'pedido_id' | 'items' | 'events' | 'deliveries' | 'occurrences' | 'pagination'>), pedido_id: Number(order.data.id), items: itemPage.rows as ComprasOrderItem[], events: eventPage.rows as ComprasOrderEvent[], deliveries: deliveryPage.rows as ComprasDelivery[], occurrences: occurrencePage.rows as ComprasOccurrence[], pagination: { items: itemPage, events: eventPage, deliveries: deliveryPage, occurrences: occurrencePage } }
+  return { ...(order.data as unknown as Omit<ComprasOrderDetail, 'pedido_id' | 'items' | 'events' | 'deliveries' | 'occurrences' | 'pagination' | 'reservations' | 'returns' | 'refunds' | 'deliveryItems'>), pedido_id: Number(order.data.id), data_prevista_entrega: (order.data as { data_prevista_entrega?: string | null }).data_prevista_entrega || null, items: itemPage.rows as ComprasOrderItem[], events: eventPage.rows as ComprasOrderEvent[], deliveries: deliveryPage.rows as ComprasDelivery[], occurrences: occurrencePage.rows as ComprasOccurrence[], reservations: (reservations.data || []) as ComprasReservation[], returns: (returns.data || []).map((row) => ({ ...row, itens: (row as { pedidos_devolucoes_itens?: unknown[] }).pedidos_devolucoes_itens || [] })) as ComprasReturn[], refunds: (refunds.data || []).map((row) => ({ ...row, itens: (row as { pedidos_estornos_itens?: unknown[] }).pedidos_estornos_itens || [] })) as ComprasRefund[], deliveryItems: (deliveryItems.data || []) as ComprasDeliveryItem[], pagination: { items: itemPage, events: eventPage, deliveries: deliveryPage, occurrences: occurrencePage } }
 }
 
 export async function executeComprasOrderAction(action: 'enviar' | 'aprovar' | 'rejeitar' | 'cancelar' | 'encerrar', pedidoId: number, justification = '') {
