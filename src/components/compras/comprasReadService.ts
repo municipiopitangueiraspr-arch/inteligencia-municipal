@@ -150,6 +150,16 @@ export type ComprasPageResult<T> = {
   hasNext: boolean
 }
 
+export type ComprasDetailPage<T> = {
+  rows: T[]
+  page: number
+  pageSize: number
+  total: number
+  pageCount: number
+  hasPrevious: boolean
+  hasNext: boolean
+}
+
 export type ComprasOrderDetail = {
   pedido_id: number
   municipio_id: string
@@ -173,6 +183,12 @@ export type ComprasOrderDetail = {
   events: ComprasOrderEvent[]
   deliveries: ComprasDelivery[]
   occurrences: ComprasOccurrence[]
+  pagination: {
+    items: ComprasDetailPage<ComprasOrderItem>
+    events: ComprasDetailPage<ComprasOrderEvent>
+    deliveries: ComprasDetailPage<ComprasDelivery>
+    occurrences: ComprasDetailPage<ComprasOccurrence>
+  }
 }
 
 function normalizePage<T>(value: unknown, fallbackPage: number, fallbackPageSize: number): ComprasPageResult<T> {
@@ -281,26 +297,43 @@ export async function loadComprasContractExecutions(municipalityId: string | nul
   return { rows: (result.data || []) as ComprasContractExecution[], page: safePage, pageSize: safePageSize, total, pageCount, hasPrevious: safePage > 1, hasNext: safePage < pageCount }
 }
 
-export async function loadComprasOrderDetail(municipalityId: string | null, pedidoId: number): Promise<ComprasOrderDetail> {
+export async function loadComprasOrderDetail(
+  municipalityId: string | null,
+  pedidoId: number,
+  pages: Partial<Record<'items' | 'events' | 'deliveries' | 'occurrences', number>> = {},
+  pageSize = 25,
+): Promise<ComprasOrderDetail> {
   if (!supabase) throw new Error('O serviço de dados não está configurado.')
+  const safePageSize = Math.max(1, Math.min(100, Math.trunc(pageSize)))
+  const page = (key: keyof typeof pages) => Math.max(1, Math.trunc(pages[key] || 1))
   let orderQuery = supabase.from('pedidos').select('id,municipio_id,numero_pedido,numero_requisicao,ata_id,status,status_aprovacao,data_solicitacao,observacoes,justificativa,local_entrega,valor_total,unidade_id,unidade_organizacional_id,data_aprovacao,observacao_aprovacao,created_at,updated_at').eq('id', pedidoId)
-  let itemsQuery = supabase.from('itens_pedido').select('id,item_ata_id,lote_numero,quantidade_solicitada,valor_unitario,valor_total').eq('pedido_id', pedidoId).order('id', { ascending: true }).limit(100)
-  let eventsQuery = supabase.from('pedidos_eventos').select('id,evento,status_anterior,status_novo,justificativa,ocorrido_em,metadados').eq('pedido_id', pedidoId).order('ocorrido_em', { ascending: false }).limit(100)
-  let deliveriesQuery = supabase.from('pedidos_entregas').select('id,numero,data_entrega,tipo,documento_referencia,observacao').eq('pedido_id', pedidoId).order('numero', { ascending: false }).limit(100)
-  let occurrencesQuery = supabase.from('pedidos_ocorrencias').select('id,tipo,severidade,descricao,resolvida,created_at').eq('pedido_id', pedidoId).order('created_at', { ascending: false }).limit(100)
+  const itemsQuery = supabase.from('itens_pedido').select('id,item_ata_id,lote_numero,quantidade_solicitada,valor_unitario,valor_total', { count: 'exact' }).eq('pedido_id', pedidoId).order('id', { ascending: true }).range((page('items') - 1) * safePageSize, page('items') * safePageSize - 1)
+  const eventsQuery = supabase.from('pedidos_eventos').select('id,evento,status_anterior,status_novo,justificativa,ocorrido_em,metadados', { count: 'exact' }).eq('pedido_id', pedidoId).order('ocorrido_em', { ascending: false }).order('id', { ascending: false }).range((page('events') - 1) * safePageSize, page('events') * safePageSize - 1)
+  const deliveriesQuery = supabase.from('pedidos_entregas').select('id,numero,data_entrega,tipo,documento_referencia,observacao', { count: 'exact' }).eq('pedido_id', pedidoId).order('numero', { ascending: false }).range((page('deliveries') - 1) * safePageSize, page('deliveries') * safePageSize - 1)
+  const occurrencesQuery = supabase.from('pedidos_ocorrencias').select('id,tipo,severidade,descricao,resolvida,created_at', { count: 'exact' }).eq('pedido_id', pedidoId).order('created_at', { ascending: false }).order('id', { ascending: false }).range((page('occurrences') - 1) * safePageSize, page('occurrences') * safePageSize - 1)
   if (municipalityId) orderQuery = orderQuery.eq('municipio_id', municipalityId)
   const [order, items, events, deliveries, occurrences] = await Promise.all([orderQuery.limit(1).maybeSingle(), itemsQuery, eventsQuery, deliveriesQuery, occurrencesQuery])
   const failure = [order.error, items.error, events.error, deliveries.error, occurrences.error].find(Boolean)
   if (failure) throw new Error(failure.message)
   if (!order.data) throw new Error('Pedido não encontrado ou fora do escopo autorizado.')
-  return { ...(order.data as unknown as Omit<ComprasOrderDetail, 'pedido_id' | 'items' | 'events' | 'deliveries' | 'occurrences'>), pedido_id: Number(order.data.id), items: (items.data || []) as ComprasOrderItem[], events: (events.data || []) as ComprasOrderEvent[], deliveries: (deliveries.data || []) as ComprasDelivery[], occurrences: (occurrences.data || []) as ComprasOccurrence[] }
+  const detailPage = <T,>(result: { data: T[] | null; count: number | null }, requestedPage: number): ComprasDetailPage<T> => {
+    const total = result.count || 0
+    const pageCount = Math.max(1, Math.ceil(total / safePageSize))
+    return { rows: result.data || [], page: requestedPage, pageSize: safePageSize, total, pageCount, hasPrevious: requestedPage > 1, hasNext: requestedPage < pageCount }
+  }
+  const itemPage = detailPage(items, page('items'))
+  const eventPage = detailPage(events, page('events'))
+  const deliveryPage = detailPage(deliveries, page('deliveries'))
+  const occurrencePage = detailPage(occurrences, page('occurrences'))
+  return { ...(order.data as unknown as Omit<ComprasOrderDetail, 'pedido_id' | 'items' | 'events' | 'deliveries' | 'occurrences' | 'pagination'>), pedido_id: Number(order.data.id), items: itemPage.rows as ComprasOrderItem[], events: eventPage.rows as ComprasOrderEvent[], deliveries: deliveryPage.rows as ComprasDelivery[], occurrences: occurrencePage.rows as ComprasOccurrence[], pagination: { items: itemPage, events: eventPage, deliveries: deliveryPage, occurrences: occurrencePage } }
 }
 
 export async function executeComprasOrderAction(action: 'enviar' | 'aprovar' | 'rejeitar' | 'cancelar' | 'encerrar', pedidoId: number, justification = '') {
   if (!supabase) throw new Error('O serviço de dados não está configurado.')
-  const rpcByAction = { enviar: 'compras_enviar_pedido_aprovacao', aprovar: 'compras_aprovar_pedido', rejeitar: 'compras_rejeitar_pedido', cancelar: 'compras_cancelar_pedido', encerrar: 'compras_encerrar_pedido' } as const
+  const rpcByAction = { enviar: 'compras_enviar_pedido_aprovacao', aprovar: 'compras_aprovar_pedido', rejeitar: 'compras_rejeitar_pedido', cancelar: 'compras_cancelar_pedido', encerrar: 'compras_encerrar_pedido_idempotente' } as const
   const rpc = rpcByAction[action]
-  const args = action === 'rejeitar' ? { p_pedido_id: pedidoId, p_justificativa: justification } : action === 'cancelar' ? { p_pedido_id: pedidoId, p_justificativa: justification } : action === 'encerrar' ? { p_pedido_id: pedidoId, p_observacao: justification } : { p_pedido_id: pedidoId }
+  const requestId = action === 'encerrar' ? crypto.randomUUID() : undefined
+  const args = action === 'rejeitar' ? { p_pedido_id: pedidoId, p_justificativa: justification } : action === 'cancelar' ? { p_pedido_id: pedidoId, p_justificativa: justification } : action === 'encerrar' ? { p_pedido_id: pedidoId, p_observacao: justification, p_request_id: requestId } : { p_pedido_id: pedidoId }
   const result = await supabase.rpc(rpc, args)
   if (result.error) throw new Error(result.error.message)
   return result.data
@@ -308,7 +341,7 @@ export async function executeComprasOrderAction(action: 'enviar' | 'aprovar' | '
 
 export async function executeComprasDelivery(pedidoId: number, items: { item_pedido_id: number; quantidade: number; observacao?: string }[], tipo: 'PARCIAL' | 'FINAL', dataEntrega: string, documento: string, observacao: string) {
   if (!supabase) throw new Error('O serviço de dados não está configurado.')
-  const result = await supabase.rpc('compras_registrar_entrega', { p_pedido_id: pedidoId, p_itens: items, p_tipo: tipo, p_data_entrega: dataEntrega, p_documento: documento || null, p_observacao: observacao || null })
+  const result = await supabase.rpc('compras_registrar_entrega_idempotente', { p_pedido_id: pedidoId, p_itens: items, p_tipo: tipo, p_data_entrega: dataEntrega, p_documento: documento || null, p_observacao: observacao || null, p_request_id: crypto.randomUUID() })
   if (result.error) throw new Error(result.error.message)
   return result.data
 }
