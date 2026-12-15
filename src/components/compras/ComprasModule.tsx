@@ -45,7 +45,8 @@ import {
 } from './comprasReadService'
 import { newJourneyContext } from './journeys/journeyTypes'
 import { transitionJourney } from './journeys/journeyMachine'
-import { saveJourney } from './journeys/journeyStore'
+import { loadActiveJourney, saveJourney } from './journeys/journeyStore'
+import type { JourneyContext } from './journeys/journeyTypes'
 import { OrderJourneyPanel } from './OrderJourneyPanel'
 import './ComprasModule.css'
 
@@ -87,6 +88,8 @@ export function ComprasModule({ userEmail, accessContext, onBack, onLogout }: Co
   const [summary, setSummary] = useState<ComprasDashboardSummary | null>(null)
   const [recentDemands, setRecentDemands] = useState<ComprasRecentDemand[]>([])
   const [pendingDeliveries, setPendingDeliveries] = useState<ComprasPendingDelivery[]>([])
+  const [activeJourney, setActiveJourney] = useState<JourneyContext | null>(null)
+  const [journeyNotice, setJourneyNotice] = useState('')
 
   const access = useMemo(() => resolveComprasAccess(accessContext), [accessContext])
   const canOperate = access.role === 'admin' || access.role === 'gestor' || access.role === 'operador'
@@ -109,6 +112,16 @@ export function ComprasModule({ userEmail, accessContext, onBack, onLogout }: Co
 
   useEffect(() => { void loadDashboard() }, [loadDashboard])
 
+  useEffect(() => {
+    let mounted = true
+    void loadActiveJourney().then((journey) => {
+      if (mounted && journey && !['completed', 'cancelled', 'expired'].includes(journey.status)) setActiveJourney(journey)
+    }).catch((reason) => {
+      if (mounted) setJourneyNotice(reason instanceof Error ? reason.message : 'Não foi possível verificar jornadas em andamento.')
+    })
+    return () => { mounted = false }
+  }, [])
+
   async function refresh() {
     setRefreshing(true)
     await loadDashboard()
@@ -129,7 +142,9 @@ export function ComprasModule({ userEmail, accessContext, onBack, onLogout }: Co
     <main className="compras-main">
       <header className="compras-header"><div><span className="compras-kicker">MÓDULO TRANSVERSAL · COMPRAS MUNICIPAIS</span><h1>{currentLabel}</h1><p>{access.scopeLabel} · regras e autorizações aplicadas pelo backend do módulo.</p></div><div className="compras-header-actions"><button type="button" className="compras-icon-button" aria-label="Pesquisar no módulo"><Search size={18} /></button><button type="button" className="compras-icon-button" aria-label="Notificações"><Bell size={18} /></button><button type="button" className="compras-icon-button" aria-label="Atualizar dados" onClick={() => void refresh()} disabled={refreshing}>{refreshing ? <RefreshCw className="compras-spin" size={18} /> : <RefreshCw size={18} />}</button><span className="compras-protected"><ShieldCheck size={15} /> Dados protegidos</span></div></header>
       <div className="compras-content">
-        {view === 'overview' ? <Overview summary={summary} recentDemands={recentDemands} pendingDeliveries={pendingDeliveries} loading={loading} error={error} onRefresh={() => void refresh()} canOperate={canOperate} onNavigate={setView} /> : view === 'atas' ? <AtasPage municipalityId={access.municipalityId} canOperate={canOperate} /> : view === 'saldos' ? <SaldosPage municipalityId={access.municipalityId} /> : view === 'pedidos' ? <PedidosPage municipalityId={access.municipalityId} canOperate={canOperate} role={access.role} /> : view === 'aprovacoes' ? <PedidosPage municipalityId={access.municipalityId} canOperate={canOperate} role={access.role} initialStatus="ENVIADO" approvalsOnly /> : view === 'entregas' ? <PedidosPage municipalityId={access.municipalityId} canOperate={canOperate} role={access.role} deliveriesOnly /> : view === 'relatorios' ? <RelatoriosPage municipalityId={access.municipalityId} /> : view === 'empenhos' ? <EmpenhosPage municipalityId={access.municipalityId} /> : view === 'governanca' ? <AuditoriaPage municipalityId={access.municipalityId} /> : <PlaceholderView view={view} canOperate={canOperate} />}
+        {journeyNotice && <div className="compras-error" role="alert"><AlertTriangle size={16} />{journeyNotice}</div>}
+        {activeJourney && <div className="compras-readonly-note compras-resume-banner"><ShieldCheck size={16} /><span>Existe uma jornada em andamento: <strong>{activeJourney.type}</strong> · etapa {activeJourney.step}.</span><button type="button" onClick={() => { setView('pedidos'); setJourneyNotice('A jornada foi carregada. Abra a ação correspondente para continuar com os dados persistidos.') }}>Retomar jornada</button><button type="button" onClick={() => { void saveJourney(transitionJourney(activeJourney, { type: 'cancel', reason: 'Descartada pelo operador.' })).then(() => setActiveJourney(null)).catch((reason) => setJourneyNotice(reason instanceof Error ? reason.message : 'Não foi possível cancelar a jornada.')) }}>Descartar</button></div>}
+        {view === 'overview' ? <Overview summary={summary} recentDemands={recentDemands} pendingDeliveries={pendingDeliveries} loading={loading} error={error} onRefresh={() => void refresh()} canOperate={canOperate} onNavigate={setView} /> : view === 'atas' ? <AtasPage municipalityId={access.municipalityId} canOperate={canOperate} /> : view === 'saldos' ? <SaldosPage municipalityId={access.municipalityId} /> : view === 'pedidos' ? <PedidosPage municipalityId={access.municipalityId} canOperate={canOperate} role={access.role} resumeJourney={activeJourney} /> : view === 'aprovacoes' ? <PedidosPage municipalityId={access.municipalityId} canOperate={canOperate} role={access.role} initialStatus="ENVIADO" approvalsOnly /> : view === 'entregas' ? <PedidosPage municipalityId={access.municipalityId} canOperate={canOperate} role={access.role} deliveriesOnly /> : view === 'relatorios' ? <RelatoriosPage municipalityId={access.municipalityId} /> : view === 'empenhos' ? <EmpenhosPage municipalityId={access.municipalityId} /> : view === 'governanca' ? <AuditoriaPage municipalityId={access.municipalityId} /> : <PlaceholderView view={view} canOperate={canOperate} />}
       </div>
     </main>
   </div>
@@ -222,7 +237,7 @@ function SaldosPage({ municipalityId }: { municipalityId: string | null }) {
   return <section className="compras-page-section"><div className="compras-page-heading"><div><span className="compras-kicker">CATÁLOGO E CONTRATOS</span><h2>Saldos e consumo</h2><p>Disponibilidade física e financeira dos itens das atas, paginada no servidor.</p></div><button className="compras-secondary-button" type="button" onClick={() => void load()} disabled={loading}><RefreshCw size={14} className={loading ? 'compras-spin' : ''} /> Atualizar</button></div><div className="compras-balance-metrics"><Metric icon={Boxes} label="Itens no filtro" value={result?.total || 0} tone="blue" /><Metric icon={PackageCheck} label="Contratado nesta página" value={totalContracted} tone="green" /><Metric icon={CheckCircle2} label="Utilizável nesta página" value={totalAvailable} tone="violet" /><Metric icon={AlertTriangle} label="Críticos nesta página" value={critical} tone="amber" /></div><div className="compras-filter-bar"><label><Search size={15} /><input value={search} onChange={(event) => { setPageNumber(1); setSearch(event.target.value) }} placeholder="Buscar item por descrição" /></label><label><span>Ata (ID)</span><input aria-label="Filtrar por ID da ata" type="number" min="1" value={ataId} onChange={(event) => { setPageNumber(1); setAtaId(event.target.value) }} placeholder="Todas" /></label></div>{error && <div className="compras-error" role="alert"><AlertTriangle size={16} />{error}</div>}{loading ? <div className="compras-loading"><RefreshCw className="compras-spin" size={19} /> Consultando saldos das atas…</div> : <><div className="compras-table-panel"><table className="compras-table compras-balance-table"><thead><tr><th>Ata / item</th><th>Contratado</th><th>Reservado</th><th>Saldo atual</th><th>Utilizável</th><th>Valor do saldo</th><th>Situação</th></tr></thead><tbody>{rows.map((row) => { const criticalRow = isCriticalBalance(row); return <tr key={`${row.ata_id}-${row.item_ata_id}`}><td><strong>Ata {row.ata_id} · item {row.item_ata_id}</strong><small>{row.descricao}</small></td><td>{Number(row.quantidade_contratada).toLocaleString('pt-BR')}</td><td>{Number(row.quantidade_reservada).toLocaleString('pt-BR')}</td><td>{Number(row.saldo_quantidade).toLocaleString('pt-BR')}</td><td><strong>{Number(row.quantidade_utilizavel).toLocaleString('pt-BR')}</strong></td><td>{formatMoney(row.saldo_valor)}</td><td><span className={`compras-status ${criticalRow ? 'warning' : ''}`}>{criticalRow ? 'Crítico' : 'Disponível'}</span></td></tr>})}</tbody></table>{!rows.length && <div className="compras-empty compras-empty-large"><Boxes size={24} /><strong>Nenhum saldo encontrado</strong><p>Nenhum item de ata foi retornado para os filtros informados.</p></div>}</div>{result && <PageControls result={result} onPageChange={setPageNumber} />}</>}</section>
 }
 
-function PedidosPage({ municipalityId, canOperate, role, initialStatus = '', approvalsOnly = false, deliveriesOnly = false }: { municipalityId: string | null; canOperate: boolean; role: string; initialStatus?: string; approvalsOnly?: boolean; deliveriesOnly?: boolean }) {
+function PedidosPage({ municipalityId, canOperate, role, resumeJourney, initialStatus = '', approvalsOnly = false, deliveriesOnly = false }: { municipalityId: string | null; canOperate: boolean; role: string; resumeJourney?: JourneyContext | null; initialStatus?: string; approvalsOnly?: boolean; deliveriesOnly?: boolean }) {
   const [result, setResult] = useState<ComprasPageResult<ComprasOrder> | null>(null)
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState(initialStatus)
@@ -234,11 +249,14 @@ function PedidosPage({ municipalityId, canOperate, role, initialStatus = '', app
   const [error, setError] = useState('')
   const [journey, setJourney] = useState<'create' | 'edit' | null>(null)
   const pageSize = 25
+  useEffect(() => {
+    if (resumeJourney?.type === 'compras.pedidos.criar_rascunho') setJourney('create')
+  }, [resumeJourney])
   const load = useCallback(async () => { setLoading(true); setError(''); try { setResult(await loadComprasOrders(municipalityId, search, status, pageNumber, pageSize, deliveriesOnly)) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível consultar os pedidos canônicos.') } finally { setLoading(false) } }, [municipalityId, search, status, pageNumber, deliveriesOnly])
   useEffect(() => { void load() }, [load])
   const openDetail = useCallback(async (pedidoId: number, pages: Partial<Record<'items' | 'events' | 'deliveries' | 'occurrences', number>> = {}) => { setSelectedId(pedidoId); setDetailLoading(true); setError(''); try { setDetail(await loadComprasOrderDetail(municipalityId, pedidoId, pages)) } catch (reason) { setDetail(null); setError(reason instanceof Error ? reason.message : 'Não foi possível abrir o pedido.') } finally { setDetailLoading(false) } }, [municipalityId])
   const rows = result?.rows || []
-  if (journey === 'create') return <OrderJourneyPanel municipalityId={municipalityId} onDone={() => { setJourney(null); void load() }} onCancel={() => setJourney(null)} />
+  if (journey === 'create') return <OrderJourneyPanel municipalityId={municipalityId} resumeJourney={resumeJourney} onDone={() => { setJourney(null); void load() }} onCancel={() => setJourney(null)} />
   if (journey === 'edit' && detail) return <OrderJourneyPanel municipalityId={municipalityId} detail={detail} onDone={() => { setJourney(null); void load(); void openDetail(detail.pedido_id) }} onCancel={() => setJourney(null)} />
   const pending = rows.filter((row) => Number(row.quantidade_pendente || 0) > 0).length
   const delivered = rows.reduce((sum, row) => sum + Number(row.quantidade_entregue || 0), 0)
