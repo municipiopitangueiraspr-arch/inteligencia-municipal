@@ -56,3 +56,20 @@ O PR [#10](https://github.com/municipiopitangueiraspr-arch/inteligencia-municipa
 ### Confirmação final do deploy
 
 O run [49586524191](https://github.com/municipiopitangueiraspr-arch/inteligencia-municipal/actions/runs/49586524191) concluiu com sucesso para o commit `63ed9b12b9c52edefc6b4ea57805b40b63da693a`. Em 15/12/2026 às 16:15 UTC, o endereço oficial do [GitHub Pages](https://municipiopitangueiraspr-arch.github.io/inteligencia-municipal/) respondeu HTTP 200. Esta confirmação substitui o status provisório descrito no parágrafo anterior.
+
+
+## Checkpoint adicional — fundação de jornadas e operações idempotentes
+
+Data: 15/12/2026
+
+A inspeção do projeto Supabase confirmou que a produção já possui `compras_jornadas` e as RPCs de salvar, retomar, expirar e cancelar jornadas. O frontend passou a conter o contrato serializável, a máquina de estados pura e o adaptador `journeyStore.ts` para essas RPCs. As ações de aprovação, rejeição, cancelamento e encerramento no detalhe do pedido passaram a persistir a jornada antes da confirmação, registrar confirmação recusada, concluir após a RPC ou marcar falha com próxima ação.
+
+Também foi criada a camada `comprasWriteService.ts` para as variantes idempotentes confirmadas de ajuste de saldo, liberação de reserva, devolução, resposta à devolução, solicitação/decisão de estorno, ajuste/substituição de itens e conciliação de consumo. Ela ainda aguarda integração visual individual para cada jornada sensível.
+
+Validação executada neste checkpoint:
+
+- `npm run build`: aprovado;
+- `git diff --check`: aprovado;
+- RPCs de jornadas e operações idempotentes confirmadas por catálogo `pg_proc` do projeto `qgkjnzcqjhhqdgxmvtew`.
+
+Pendências que permanecem: retomada visual da jornada ativa ao abrir o módulo, `JourneyRunner` com coleta uma informação por vez, jornadas completas de criação/edição de pedido, entrega e ocorrência, telas para saldo/reserva/devolução/estorno/conciliação, alertas server-side, filtros completos de relatórios, exportação auditada e homologação autenticada com contas concorrentes.

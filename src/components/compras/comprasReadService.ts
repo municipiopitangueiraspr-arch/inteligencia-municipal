@@ -341,7 +341,7 @@ export async function executeComprasOrderAction(action: 'enviar' | 'aprovar' | '
 
 export async function executeComprasDelivery(pedidoId: number, items: { item_pedido_id: number; quantidade: number; observacao?: string }[], tipo: 'PARCIAL' | 'FINAL', dataEntrega: string, documento: string, observacao: string) {
   if (!supabase) throw new Error('O serviço de dados não está configurado.')
-  const result = await supabase.rpc('compras_registrar_entrega_idempotente', { p_pedido_id: pedidoId, p_itens: items, p_tipo: tipo, p_data_entrega: dataEntrega, p_documento: documento || null, p_observacao: observacao || null, p_request_id: crypto.randomUUID() })
+  const result = await supabase.rpc('compras_registrar_entrega_idempotente', { p_pedido_id: pedidoId, p_itens: items, p_tipo: tipo, p_data_entrega: dataEntrega, p_documento: documento || null, p_observacao: observacao || null, p_ocorrencia: null, p_request_id: crypto.randomUUID() })
   if (result.error) throw new Error(result.error.message)
   return result.data
 }
