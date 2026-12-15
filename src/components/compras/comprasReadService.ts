@@ -140,6 +140,16 @@ export type ComprasReportData = {
   execucao: { eventos: number; comEmpenho: number; pagos: number }
 }
 
+export type ComprasPageResult<T> = {
+  rows: T[]
+  page: number
+  pageSize: number
+  total: number
+  pageCount: number
+  hasPrevious: boolean
+  hasNext: boolean
+}
+
 export type ComprasOrderDetail = {
   pedido_id: number
   municipio_id: string
@@ -163,6 +173,16 @@ export type ComprasOrderDetail = {
   events: ComprasOrderEvent[]
   deliveries: ComprasDelivery[]
   occurrences: ComprasOccurrence[]
+}
+
+function normalizePage<T>(value: unknown, fallbackPage: number, fallbackPageSize: number): ComprasPageResult<T> {
+  const data = value as Partial<ComprasPageResult<T>> | null
+  if (!data || !Array.isArray(data.rows)) throw new Error('O backend retornou uma página inválida.')
+  const page = Math.max(1, Number(data.page || fallbackPage))
+  const pageSize = Math.max(1, Math.min(100, Number(data.pageSize || fallbackPageSize)))
+  const total = Math.max(0, Number(data.total || 0))
+  const pageCount = Math.max(1, Number(data.pageCount || Math.ceil(total / pageSize)))
+  return { rows: data.rows, page, pageSize, total, pageCount, hasPrevious: Boolean(data.hasPrevious ?? page > 1), hasNext: Boolean(data.hasNext ?? page < pageCount) }
 }
 
 export type ComprasReadResult = {
@@ -190,95 +210,75 @@ export function resolveComprasAccess(
   }
 }
 
-async function loadLegacyBalances(municipalityId: string | null, search = '', ataId = ''): Promise<ComprasBalanceItem[]> {
-  if (!supabase) throw new Error('O serviço de dados não está configurado.')
-  let itemsQuery = supabase.from('itens_ata').select('id,ata_id,municipio_id,descricao,quantidade_contratada,saldo_quantidade,saldo_valor,valor_unitario').order('ata_id', { ascending: true }).limit(5000)
-  if (municipalityId) itemsQuery = itemsQuery.eq('municipio_id', municipalityId)
-  if (ataId) itemsQuery = itemsQuery.eq('ata_id', Number(ataId))
-  if (search.trim()) itemsQuery = itemsQuery.ilike('descricao', `%${search.trim()}%`)
-  const itemsResult = await itemsQuery
-  if (itemsResult.error) throw new Error(itemsResult.error.message)
-  const items = (itemsResult.data || []) as Array<{ id: number; ata_id: number; municipio_id: string; descricao: string; quantidade_contratada: number; saldo_quantidade: number; saldo_valor: number; valor_unitario: number }>
-  const ids = items.map((item) => item.id)
-  let reservationsQuery = supabase.from('pedidos_reservas').select('item_ata_id,quantidade,status').limit(5000)
-  if (ids.length) reservationsQuery = reservationsQuery.in('item_ata_id', ids)
-  else return []
-  const reservationsResult = await reservationsQuery
-  if (reservationsResult.error) throw new Error(reservationsResult.error.message)
-  const reserved = new Map<number, number>()
-  for (const row of (reservationsResult.data || []) as Array<{ item_ata_id: number; quantidade: number; status: string }>) {
-    if (row.status === 'ATIVA') reserved.set(row.item_ata_id, (reserved.get(row.item_ata_id) || 0) + Number(row.quantidade || 0))
-  }
-  return items.map((item) => ({
-    municipio_id: item.municipio_id,
-    item_ata_id: item.id,
-    ata_id: item.ata_id,
-    descricao: item.descricao,
-    quantidade_contratada: Number(item.quantidade_contratada || 0),
-    saldo_quantidade: Number(item.saldo_quantidade || 0),
-    saldo_valor: Number(item.saldo_valor || 0),
-    quantidade_reservada: reserved.get(item.id) || 0,
-    quantidade_utilizavel: Number(item.saldo_quantidade || 0) - (reserved.get(item.id) || 0),
-  }))
-}
-
 export async function loadComprasDashboard(municipalityId: string | null): Promise<ComprasReadResult> {
   if (!supabase) throw new Error('O serviço de dados não está configurado.')
-  let atasQuery = supabase.from('atas').select('id,numero_ata,objeto,valor_global,data_inicio_vigencia,data_fim_vigencia,situacao,municipio_id,created_at').order('data_inicio_vigencia', { ascending: false }).limit(250)
-  let ordersQuery = supabase.from('pedidos').select('id,numero_pedido,status,status_aprovacao,created_at').order('created_at', { ascending: false }).limit(250)
-  if (municipalityId) { atasQuery = atasQuery.eq('municipio_id', municipalityId); ordersQuery = ordersQuery.eq('municipio_id', municipalityId) }
-  const [atas, balances, orders] = await Promise.all([atasQuery, loadLegacyBalances(municipalityId), ordersQuery])
-  if (atas.error) throw new Error(atas.error.message)
-  if (orders.error) throw new Error(orders.error.message)
-  const ataRows = (atas.data || []) as Array<{ id: number; numero_ata: string | null; objeto: string | null; valor_global: number | null; situacao: string | null; created_at: string }>
-  const orderRows = (orders.data || []) as Array<{ id: number; numero_pedido: string | null; status: string | null; status_aprovacao: string | null; created_at: string }>
-  const pending = orderRows.filter((row) => /AGUARDANDO|ENVI|ANALISE|PENDENTE/i.test(`${row.status || ''} ${row.status_aprovacao || ''}`))
-  const critical = balances.filter(isCriticalBalance)
+  if (!municipalityId) throw new Error('O escopo municipal autorizado não está disponível.')
+  const result = await supabase.rpc('compras_onda4_resumo')
+  if (result.error) throw new Error(result.error.message)
+  const data = result.data as Record<string, unknown>
   return {
-    summary: { processos: ataRows.length, demandas: ataRows.length, pedidosPendentes: pending.length, entregasPendentes: pending.length, itensCriticos: critical.length },
-    recentDemands: ataRows.slice(0, 6).map((row) => ({ id: String(row.id), numero: row.numero_ata, objeto: row.objeto || 'Objeto não informado', status: row.situacao || 'ATIVA', prioridade: 'ATA', valor_estimado: row.valor_global, created_at: row.created_at })),
-    pendingDeliveries: pending.slice(0, 6).map((row) => ({ pedido_id: row.id, numero_pedido: row.numero_pedido, status: row.status, status_aprovacao: row.status_aprovacao, quantidade_pendente: null, entregas_registradas: null })),
+    summary: data.summary as ComprasDashboardSummary,
+    recentDemands: (Array.isArray(data.recentDemands) ? data.recentDemands : []) as ComprasRecentDemand[],
+    pendingDeliveries: (Array.isArray(data.pendingDeliveries) ? data.pendingDeliveries : []) as ComprasPendingDelivery[],
   }
 }
 
-export async function loadComprasAtas(municipalityId: string | null, search = '', situation = ''): Promise<ComprasAtaSummary[]> {
+export async function loadComprasAtas(municipalityId: string | null, search = '', situation = '', page = 1, pageSize = 25): Promise<ComprasPageResult<ComprasAtaSummary>> {
   if (!supabase) throw new Error('O serviço de dados não está configurado.')
-  let query = supabase.from('atas').select('id,numero_ata,objeto,valor_global,data_inicio_vigencia,data_fim_vigencia,situacao,municipio_id,created_at').order('data_inicio_vigencia', { ascending: true, nullsFirst: false }).limit(250)
-  if (municipalityId) query = query.eq('municipio_id', municipalityId)
-  if (situation) query = query.eq('situacao', situation)
-  if (search.trim()) query = query.or(`numero_ata.ilike.%${search.trim()}%,objeto.ilike.%${search.trim()}%`)
-  const result = await query
+  if (!municipalityId) throw new Error('O escopo municipal autorizado não está disponível.')
+  const result = await supabase.rpc('compras_onda4_atas_pagina', { p_page: page, p_page_size: pageSize, p_busca: search.trim() || null, p_situacao: situation || null })
   if (result.error) throw new Error(result.error.message)
-  const rows = (result.data || []) as Array<{ id: number; numero_ata: string | null; objeto: string | null; valor_global: number | null; data_inicio_vigencia: string | null; data_fim_vigencia: string | null; situacao: string | null; municipio_id: string; created_at: string }>
-  const balances = await loadLegacyBalances(municipalityId)
-  const byAta = new Map<number, ComprasBalanceItem[]>()
-  for (const item of balances) byAta.set(item.ata_id, [...(byAta.get(item.ata_id) || []), item])
-  return rows.map((row) => { const items = byAta.get(row.id) || []; return { id: String(row.id), ata_id: row.id, numero: row.numero_ata, objeto: row.objeto, valor_inicial: row.valor_global, valor_atual: row.valor_global, vigencia_inicio: row.data_inicio_vigencia, vigencia_fim: row.data_fim_vigencia, situacao: row.situacao, processo_id: null, itens: items.length, saldoValor: items.reduce((sum, item) => sum + Number(item.saldo_valor || 0), 0), saldoQuantidade: items.reduce((sum, item) => sum + Number(item.saldo_quantidade || 0), 0), quantidadeContratada: items.reduce((sum, item) => sum + Number(item.quantidade_contratada || 0), 0), criticos: items.filter(isCriticalBalance).length } })
+  const envelope = result.data as Record<string, unknown>
+  const rawPage = normalizePage<Record<string, unknown>>({ rows: envelope.rows, page: envelope.page, pageSize: envelope.page_size, total: envelope.total, pageCount: envelope.page_count, hasPrevious: envelope.has_previous, hasNext: envelope.has_next }, page, pageSize)
+  const rows = rawPage.rows.map((row) => ({ id: String(row.id), ata_id: Number(row.id), numero: row.numero_ata as string | null, objeto: row.objeto as string | null, valor_inicial: row.valor_global == null ? null : Number(row.valor_global), valor_atual: row.valor_global == null ? null : Number(row.valor_global), vigencia_inicio: row.data_inicio_vigencia as string | null, vigencia_fim: row.data_fim_vigencia as string | null, situacao: row.situacao as string | null, processo_id: row.processo_compras_id as string | null, itens: Number(row.itens || 0), saldoValor: Number(row.saldo_valor || 0), saldoQuantidade: Number(row.saldo_quantidade || 0), quantidadeContratada: Number(row.quantidade_contratada || 0), criticos: Number(row.criticos || 0) }))
+  return { ...rawPage, rows }
 }
 
-export async function loadComprasBalances(municipalityId: string | null, search = '', ataId = ''): Promise<ComprasBalanceItem[]> {
-  return loadLegacyBalances(municipalityId, search, ataId)
-}
-
-export async function loadComprasOrders(municipalityId: string | null, search = '', status = ''): Promise<ComprasOrder[]> {
+export async function loadComprasBalances(municipalityId: string | null, search = '', ataId = '', page = 1, pageSize = 25): Promise<ComprasPageResult<ComprasBalanceItem>> {
   if (!supabase) throw new Error('O serviço de dados não está configurado.')
-  let query = supabase.from('compras_vw_pedidos_entregas').select('municipio_id,pedido_id,numero_pedido,status,status_aprovacao,data_solicitacao,quantidade_solicitada,quantidade_entregue,quantidade_pendente,entregas_registradas').order('data_solicitacao', { ascending: false }).limit(200)
-  if (municipalityId) query = query.eq('municipio_id', municipalityId)
+  if (!municipalityId) throw new Error('O escopo municipal autorizado não está disponível.')
+  const parsedAtaId = ataId.trim() ? Number(ataId) : null
+  if (parsedAtaId !== null && (!Number.isInteger(parsedAtaId) || parsedAtaId < 1)) throw new Error('Informe um ID de ata válido.')
+  const result = await supabase.rpc('compras_onda4_saldos_pagina', { p_page: page, p_page_size: pageSize, p_busca: search.trim() || null, p_ata_id: parsedAtaId })
+  if (result.error) throw new Error(result.error.message)
+  const envelope = result.data as Record<string, unknown>
+  const rawPage = normalizePage<Record<string, unknown>>({ rows: envelope.rows, page: envelope.page, pageSize: envelope.page_size, total: envelope.total, pageCount: envelope.page_count, hasPrevious: envelope.has_previous, hasNext: envelope.has_next }, page, pageSize)
+  const rows = rawPage.rows.map((row) => ({ municipio_id: String(row.municipio_id), item_ata_id: Number(row.item_ata_id), ata_id: Number(row.ata_id), descricao: String(row.descricao || ''), quantidade_contratada: Number(row.quantidade_contratada || 0), saldo_quantidade: Number(row.saldo_quantidade || 0), saldo_valor: Number(row.saldo_valor || 0), quantidade_reservada: Number(row.quantidade_reservada || 0), quantidade_utilizavel: Number(row.quantidade_utilizavel || 0) }))
+  return { ...rawPage, rows }
+}
+
+export async function loadComprasOrders(municipalityId: string | null, search = '', status = '', page = 1, pageSize = 25, pendingOnly = false): Promise<ComprasPageResult<ComprasOrder>> {
+  if (!supabase) throw new Error('O serviço de dados não está configurado.')
+  if (!municipalityId) throw new Error('O escopo municipal autorizado não está disponível.')
+  const safePage = Math.max(1, Math.trunc(page))
+  const safePageSize = Math.max(1, Math.min(100, Math.trunc(pageSize)))
+  let query = supabase.from('compras_vw_pedidos_entregas').select('municipio_id,pedido_id,numero_pedido,status,status_aprovacao,data_solicitacao,quantidade_solicitada,quantidade_entregue,quantidade_pendente,entregas_registradas', { count: 'exact' }).eq('municipio_id', municipalityId).order('data_solicitacao', { ascending: false }).range((safePage - 1) * safePageSize, safePage * safePageSize - 1)
   if (status) query = query.eq('status', status)
   if (search.trim()) query = query.ilike('numero_pedido', `%${search.trim()}%`)
+  if (pendingOnly) query = query.gt('quantidade_pendente', 0)
   const result = await query
   if (result.error) throw new Error(result.error.message)
-  return (result.data || []) as ComprasOrder[]
+  const total = result.count || 0
+  const pageCount = Math.max(1, Math.ceil(total / safePageSize))
+  return { rows: (result.data || []) as ComprasOrder[], page: safePage, pageSize: safePageSize, total, pageCount, hasPrevious: safePage > 1, hasNext: safePage < pageCount }
 }
 
-export async function loadComprasContractExecutions(municipalityId: string | null, search = ''): Promise<ComprasContractExecution[]> {
+export async function loadComprasContractExecutions(municipalityId: string | null, search = '', page = 1, pageSize = 25): Promise<ComprasPageResult<ComprasContractExecution>> {
   if (!supabase) throw new Error('O serviço de dados não está configurado.')
-  let query = supabase.from('consumos').select('id,ata_id,quantidade,valor_total,created_at').order('created_at', { ascending: false }).limit(200)
-  if (municipalityId) query = query.eq('municipio_id', municipalityId)
-  if (search.trim()) query = query.ilike('descricao', `%${search.trim()}%`)
+  if (!municipalityId) throw new Error('O escopo municipal autorizado não está disponível.')
+  const safePage = Math.max(1, Math.trunc(page))
+  const safePageSize = Math.max(1, Math.min(100, Math.trunc(pageSize)))
+  let query = supabase.from('compras_execucoes_contratuais').select('id,contrato_id,tipo,status,ocorrido_em,descricao,quantidade,unidade_medida,empenho_numero,pagamento_status,valor_anterior,valor_novo', { count: 'exact' }).order('ocorrido_em', { ascending: false }).range((safePage - 1) * safePageSize, safePage * safePageSize - 1)
+  query = query.eq('municipio_id', municipalityId)
+  if (search.trim()) {
+    const term = search.trim().replace(/[,%()"\\]/g, ' ')
+    query = query.or(`descricao.ilike.%${term}%,empenho_numero.ilike.%${term}%`)
+  }
   const result = await query
   if (result.error) throw new Error(result.error.message)
-  return ((result.data || []) as Array<{ id: number; ata_id: number; quantidade: number; valor_total: number; created_at: string }>).map((row) => ({ id: String(row.id), contrato_id: String(row.ata_id), tipo: 'CONSUMO', status: 'REGISTRADO', ocorrido_em: row.created_at, descricao: 'Consumo registrado no módulo legado', quantidade: row.quantidade, unidade_medida: null, empenho_numero: null, pagamento_status: null, valor_anterior: null, valor_novo: row.valor_total }))
+  const total = result.count || 0
+  const pageCount = Math.max(1, Math.ceil(total / safePageSize))
+  return { rows: (result.data || []) as ComprasContractExecution[], page: safePage, pageSize: safePageSize, total, pageCount, hasPrevious: safePage > 1, hasNext: safePage < pageCount }
 }
 
 export async function loadComprasOrderDetail(municipalityId: string | null, pedidoId: number): Promise<ComprasOrderDetail> {
@@ -321,13 +321,40 @@ export async function executeComprasOccurrence(pedidoId: number, tipo: string, d
 }
 
 export async function loadComprasReports(municipalityId: string | null): Promise<ComprasReportData> {
-  const [atas, balances, orders] = await Promise.all([loadComprasAtas(municipalityId), loadLegacyBalances(municipalityId), loadComprasOrders(municipalityId)])
-  const today = new Date(); const inThirtyDays = new Date(today.getTime() + 30 * 86400000)
-  const available = balances.reduce((sum, row) => sum + Number(row.quantidade_utilizavel || 0), 0)
-  const contracted = balances.reduce((sum, row) => sum + Number(row.quantidade_contratada || 0), 0)
-  const consumption = balances.map((row) => ({ descricao: row.descricao, contratada: Number(row.quantidade_contratada || 0), consumida: Math.max(Number(row.quantidade_contratada || 0) - Number(row.saldo_quantidade || 0), 0), percentual: Number(row.quantidade_contratada || 0) ? Math.min((Math.max(Number(row.quantidade_contratada || 0) - Number(row.saldo_quantidade || 0), 0) / Number(row.quantidade_contratada || 0)) * 100, 100) : 0 })).sort((a, b) => b.consumida - a.consumida).slice(0, 8)
-  const situationMap = new Map<string, number>(); for (const row of orders) { const label = row.status_aprovacao || row.status || 'SEM_SITUACAO'; situationMap.set(label, (situationMap.get(label) || 0) + 1) }
-  return { contratos: { total: atas.length, vigentes: atas.filter((row) => /ATIV|PROXIM/i.test(String(row.situacao))).length, proximosVencimento: atas.filter((row) => row.vigencia_fim && new Date(row.vigencia_fim) >= today && new Date(row.vigencia_fim) <= inThirtyDays).length }, saldos: { itens: balances.length, criticos: balances.filter(isCriticalBalance).length, valorDisponivel: balances.reduce((sum, row) => sum + Number(row.saldo_valor || 0), 0), percentualDisponivel: contracted ? (available / contracted) * 100 : 0 }, pedidos: { total: orders.length, pendentesEntrega: orders.filter((row) => Number(row.quantidade_pendente || 0) > 0).length, aguardandoDecisao: orders.filter((row) => /ENVI|ANALISE|PENDENTE/i.test(`${row.status || ''} ${row.status_aprovacao || ''}`)).length, porSituacao: Array.from(situationMap.entries()).map(([label, total]) => ({ label, total })).sort((a, b) => b.total - a.total) }, entregas: { pendentes: orders.filter((row) => Number(row.quantidade_pendente || 0) > 0).length, quantidadePendente: orders.reduce((sum, row) => sum + Number(row.quantidade_pendente || 0), 0) }, consumo: consumption, execucao: { eventos: 0, comEmpenho: 0, pagos: 0 } }
+  if (!supabase) throw new Error('O serviço de dados não está configurado.')
+  if (!municipalityId) throw new Error('O escopo municipal autorizado não está disponível.')
+  const client = supabase
+  const executionCountQuery = () => client.from('compras_execucoes_contratuais').select('id', { count: 'exact', head: true }).eq('municipio_id', municipalityId)
+  const [result, executionEvents, eventsWithCommitment, paidEvents] = await Promise.all([
+    client.rpc('compras_onda4_resumo'),
+    executionCountQuery(),
+    executionCountQuery().not('empenho_numero', 'is', null),
+    executionCountQuery().or('pagamento_status.ilike.%pago%,pagamento_status.ilike.%liquidado%'),
+  ])
+  const failure = [result.error, executionEvents.error, eventsWithCommitment.error, paidEvents.error].find(Boolean)
+  if (failure) throw new Error(failure.message)
+  const payload = result.data as Record<string, unknown>
+  const report = payload.reports as Record<string, unknown>
+  const contratos = report.contratos as Record<string, unknown>
+  const saldos = report.saldos as Record<string, unknown>
+  const pedidos = report.pedidos as Record<string, unknown>
+  const entregas = report.entregas as Record<string, unknown>
+  const consumo = (Array.isArray(report.consumo) ? report.consumo : []).map((value) => {
+    const row = value as Record<string, unknown>
+    return { descricao: String(row.descricao || ''), consumida: Number(row.consumida || 0), contratada: Number(row.contratada || 0), percentual: Number(row.percentual || 0) }
+  })
+  const porSituacao = (Array.isArray(pedidos.porSituacao) ? pedidos.porSituacao : []).map((value) => {
+    const row = value as Record<string, unknown>
+    return { label: String(row.label || 'SEM_SITUACAO'), total: Number(row.total || 0) }
+  })
+  return {
+    contratos: { total: Number(contratos.total || 0), vigentes: Number(contratos.vigentes || 0), proximosVencimento: Number(contratos.proximosVencimento || 0) },
+    saldos: { itens: Number(saldos.itens || 0), criticos: Number(saldos.criticos || 0), valorDisponivel: Number(saldos.valorDisponivel || 0), percentualDisponivel: Number(saldos.percentualDisponivel || 0) },
+    pedidos: { total: Number(pedidos.total || 0), pendentesEntrega: Number(pedidos.pendentesEntrega || 0), aguardandoDecisao: Number(pedidos.aguardandoDecisao || 0), porSituacao },
+    entregas: { pendentes: Number(entregas.pendentes || 0), quantidadePendente: Number(entregas.quantidadePendente || 0) },
+    consumo,
+    execucao: { eventos: executionEvents.count || 0, comEmpenho: eventsWithCommitment.count || 0, pagos: paidEvents.count || 0 },
+  }
 }
 
 export function isCriticalBalance(item: Pick<ComprasBalanceItem, 'quantidade_contratada' | 'saldo_quantidade' | 'quantidade_utilizavel'>) {
