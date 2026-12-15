@@ -32,3 +32,11 @@ O backend também expõe variantes idempotentes para ajuste de saldo, liberaçã
 ## Pendências após este checkpoint
 
 Ainda faltam integrar o `JourneyRunner` às telas, criar as jornadas de criação/edição de pedido e migrar aprovação, devolução, entrega, conciliação, saldo, reserva e estorno para o fluxo guiado. Também permanecem a consulta server-side dedicada de alertas, os filtros completos dos relatórios, a exportação autorizada e a homologação autenticada com contas de teste.
+
+## Jornada de criação e edição de pedido — checkpoint 15/12/2026
+
+`OrderJourneyPanel.tsx` passou a conduzir criação e edição em quatro etapas: contexto (número, ata, fornecedor e unidades), itens e quantidades, logística/justificativa e resumo para confirmação. O painel carrega apenas opções do município autorizado, exige item não vazio, valida quantidade contra saldo disponível e não simula gravação quando o backend não responde.
+
+A criação chama `compras_criar_pedido_rascunho_com_itens` com os itens no contrato `item_ata_id`, `quantidade` e `lote_numero`. A edição chama `compras_substituir_itens_pedido_idempotente` com novo `request_id`. Ambas persistem a jornada antes da confirmação, registram cancelamento quando a confirmação é recusada, concluem após a RPC e registram falha com próxima ação em caso de recusa.
+
+A edição visual é oferecida somente para pedidos em `RASCUNHO` ou `DEVOLVIDO_AJUSTE`; o backend permanece a autoridade final para escopo, permissão, saldo, reserva, estado e concorrência. A jornada está integrada à lista de pedidos com ação de criação e ao detalhe do pedido com ação de edição elegível.

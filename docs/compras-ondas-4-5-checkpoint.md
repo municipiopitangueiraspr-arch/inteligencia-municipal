@@ -73,3 +73,19 @@ Validação executada neste checkpoint:
 - RPCs de jornadas e operações idempotentes confirmadas por catálogo `pg_proc` do projeto `qgkjnzcqjhhqdgxmvtew`.
 
 Pendências que permanecem: retomada visual da jornada ativa ao abrir o módulo, `JourneyRunner` com coleta uma informação por vez, jornadas completas de criação/edição de pedido, entrega e ocorrência, telas para saldo/reserva/devolução/estorno/conciliação, alertas server-side, filtros completos de relatórios, exportação auditada e homologação autenticada com contas concorrentes.
+
+
+## Checkpoint adicional — jornadas de criação e edição de pedido
+
+Data: 15/12/2026
+
+Foi integrada a jornada guiada `OrderJourneyPanel` à lista de pedidos. Operadores autorizados podem iniciar a criação de um pedido em rascunho e, no detalhe, editar itens de pedidos em `RASCUNHO` ou `DEVOLVIDO_AJUSTE`. A jornada coleta contexto, itens, logística, justificativa e observações, apresenta resumo final, solicita confirmação explícita e persiste os estados na fundação de jornadas.
+
+A criação usa `compras_criar_pedido_rascunho_com_itens`; a edição usa `compras_substituir_itens_pedido_idempotente`, ambas com payloads oficiais e sem simulação local. Consultas de atas, fornecedores, unidades, unidades organizacionais e itens da ata são limitadas ao município autorizado. Quantidades são validadas contra o saldo consultado, sem substituir a validação transacional do backend.
+
+Validação executada neste checkpoint:
+
+- `npm run build`: aprovado; permanece o aviso existente de bundle acima de 500 kB;
+- `git diff --check`: aprovado.
+
+Limitações declaradas: a retomada automática da jornada ativa ao reabrir o módulo ainda não foi conectada à interface; justificativas e metadados completos de edição dependem dos contratos existentes das RPCs; homologação autenticada com contas concorrentes permanece pendente. As jornadas de aprovação, entrega, ocorrência, saldo, reserva, devolução, estorno e conciliação continuam sendo as próximas migrações visuais.
