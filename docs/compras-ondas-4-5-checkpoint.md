@@ -2,9 +2,9 @@
 
 Data: 15/12/2026
 Repositório: `municipiopitangueiraspr-arch/inteligencia-municipal`
-Base: `main` em `99ca7ad` (`docs(compras): fechar contrato e dependencias da fase 0`)
-Branch: `manus/ondas-4-5-governanca`
-Estado neste checkpoint: alterações validadas localmente; integração e publicação pendentes.
+Base integrada: `main` em `63ed9b1` (PR #10)
+Branch de trabalho: `manus/ondas-4-5-governanca`
+Estado: alterações integradas; deploy do GitHub Pages concluído; o endereço oficial respondeu HTTP 200.
 
 ## Entregas implementadas
 
@@ -30,7 +30,7 @@ A verificação dos privilégios confirmou execução das três RPCs para `authe
 ## Validação executada
 
 - `npm run build`: aprovado. O Vite registrou o aviso existente de bundle acima de 500 kB.
-- `npm run lint`: código de saída 0, sem erros; oxlint emitiu avisos já presentes no repositório.
+- `npm run lint`: código de saída 0, sem erros; oxlint emitiu 7.571 avisos no repositório.
 - `npm run test:census-map`: aprovado.
 - `npm run test:census-questionnaires`: aprovado.
 - `npm run test:governance-access`: aprovado.
@@ -51,4 +51,8 @@ O `package.json` não contém `test:h13` nem uma suíte E2E autenticada. Não h�
 
 ## Publicação
 
-Ainda não houve commit, integração na `main`, push ou deploy do GitHub Pages. A workflow `.github/workflows/deploy-pages.yml` publica automaticamente em push para `main`. O checkpoint será atualizado depois de acompanhar a execução e confirmar a resposta HTTP do site.
+O PR [#10](https://github.com/municipiopitangueiraspr-arch/inteligencia-municipal/pull/10) foi integrado em `63ed9b12b9c52edefc6b4ea57805b40b63da693a`, em 15/12/2026 às 16:14:14 UTC. A integração iniciou o [run 49586524191](https://github.com/municipiopitangueiraspr-arch/inteligencia-municipal/actions/runs/49586524191), que ainda estava em execução no último registro. O GitHub Pages está configurado em modo workflow e informa o endereço [municipiopitangueiraspr-arch.github.io/inteligencia-municipal](https://municipiopitangueiraspr-arch.github.io/inteligencia-municipal/). A resposta HTTP será verificada antes de encerrar a publicação.
+
+### Confirmação final do deploy
+
+O run [49586524191](https://github.com/municipiopitangueiraspr-arch/inteligencia-municipal/actions/runs/49586524191) concluiu com sucesso para o commit `63ed9b12b9c52edefc6b4ea57805b40b63da693a`. Em 15/12/2026 às 16:15 UTC, o endereço oficial do [GitHub Pages](https://municipiopitangueiraspr-arch.github.io/inteligencia-municipal/) respondeu HTTP 200. Esta confirmação substitui o status provisório descrito no parágrafo anterior.
