@@ -50,3 +50,7 @@ export function replaceOrderItems(pedidoId: number, items: unknown[]) { return c
 export function reconcileConsumption(pedidoId: number, entries: unknown[], observation: string, consumptionDate: string) { return call('compras_conciliar_consumo_pedido_idempotente', { p_request_id: requestId(), p_pedido_id: pedidoId, p_lancamentos: entries, p_observacao: observation, p_data_consumo: consumptionDate }) }
 export function updateExpectedDelivery(pedidoId: number, date: string) { return call('compras_atualizar_data_prevista_entrega', { p_pedido_id: pedidoId, p_data_prevista_entrega: date }) }
 export function resolveOccurrence(occurrenceId: number, resolution: string) { return call('compras_resolver_ocorrencia', { p_ocorrencia_id: occurrenceId, p_resolucao: resolution }) }
+export function startAuditedExport(input: { report: string; format: 'CSV' | 'PDF'; from: string | null; to: string | null; filters: Record<string, unknown>; count: number }) { const requestId = requestIdValue(); return call('compras_iniciar_exportacao_auditada', { p_tipo_relatorio: input.report, p_formato: input.format, p_periodo_inicio: input.from, p_periodo_fim: input.to, p_filtros: input.filters, p_quantidade_registros: input.count, p_correlacao_id: requestId, p_request_id: requestId }).then((result) => ({ result, requestId })) }
+export function finishAuditedExport(requestId: string, status: 'CONCLUIDA' | 'FALHOU') { return call('compras_finalizar_exportacao_auditada', { p_request_id: requestId, p_status: status }) }
+
+function requestIdValue() { return crypto.randomUUID() }

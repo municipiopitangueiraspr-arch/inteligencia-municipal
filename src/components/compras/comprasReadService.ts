@@ -147,6 +147,11 @@ export type ComprasReportData = {
   execucao: { eventos: number; comEmpenho: number; pagos: number }
 }
 
+export type ComprasReportPage = { report: string; rows: Record<string, unknown>[]; total: number; offset: number; limit: number; truncated: boolean; summary: Record<string, unknown>[] }
+
+export type ComprasAlertCategory = 'saldo' | 'atraso' | 'ocorrencia'
+export type ComprasAlert = { id: string; category: ComprasAlertCategory; title: string; detail: string; severity: string; date: string | null; pedidoId: number | null; occurrenceId: number | null }
+
 export type ComprasPageResult<T> = {
   rows: T[]
   page: number
@@ -409,4 +414,51 @@ export async function loadComprasReports(municipalityId: string | null): Promise
 export function isCriticalBalance(item: Pick<ComprasBalanceItem, 'quantidade_contratada' | 'saldo_quantidade' | 'quantidade_utilizavel'>) {
   const available = Number(item.quantidade_utilizavel ?? item.saldo_quantidade ?? 0)
   return available <= 0 || available <= Number(item.quantidade_contratada || 0) * 0.1
+}
+
+export async function loadComprasReportPage(municipalityId: string | null, report: string, filters: { from?: string; to?: string; ataId?: string; orgaoId?: string }, offset = 0, limit = 100): Promise<ComprasReportPage> {
+  if (!supabase) throw new Error('O serviço de dados não está configurado.')
+  if (!municipalityId) throw new Error('O escopo municipal autorizado não está disponível.')
+  const ataId = filters.ataId?.trim() ? Number(filters.ataId) : null
+  const orgaoId = filters.orgaoId?.trim() ? Number(filters.orgaoId) : null
+  if (ataId !== null && (!Number.isInteger(ataId) || ataId < 1)) throw new Error('Informe um ID de ata válido.')
+  if (orgaoId !== null && (!Number.isInteger(orgaoId) || orgaoId < 1)) throw new Error('Informe um ID de órgão válido.')
+  const result = await supabase.rpc('compras_relatorio_pagina', { p_relatorio: report, p_periodo_inicio: filters.from || null, p_periodo_fim: filters.to || null, p_ata_id: ataId, p_orgao_id: orgaoId, p_offset: Math.max(0, offset), p_limite: Math.min(100, Math.max(1, limit)) })
+  if (result.error) throw new Error(result.error.message)
+  const envelope = result.data as Record<string, unknown>
+  return { report, rows: (Array.isArray(envelope.linhas) ? envelope.linhas : []) as Record<string, unknown>[], total: Number(envelope.total_linhas || 0), offset: Number(envelope.offset_aplicado || 0), limit: Number(envelope.limite_aplicado || limit), truncated: Boolean(envelope.truncado), summary: (Array.isArray(envelope.resumo) ? envelope.resumo : []) as Record<string, unknown>[] }
+}
+
+export async function loadComprasReportCatalog(municipalityId: string | null): Promise<{ id: string; title: string }[]> {
+  if (!supabase) throw new Error('O serviço de dados não está configurado.')
+  if (!municipalityId) throw new Error('O escopo municipal autorizado não está disponível.')
+  const result = await supabase.rpc('compras_relatorios_catalogo')
+  if (result.error) throw new Error(result.error.message)
+  const payload = result.data as { relatorios?: unknown[] }
+  return (payload.relatorios || []).map((item) => { const row = item as Record<string, unknown>; return { id: String(row.id || ''), title: String(row.titulo || row.title || row.id || '') } }).filter((item) => item.id)
+}
+
+export async function loadComprasAlertPage(municipalityId: string | null, category: ComprasAlertCategory, page = 1, pageSize = 25): Promise<ComprasPageResult<ComprasAlert>> {
+  if (!supabase) throw new Error('O serviço de dados não está configurado.')
+  if (!municipalityId) throw new Error('O escopo municipal autorizado não está disponível.')
+  const safePage = Math.max(1, Math.trunc(page))
+  const safePageSize = Math.min(100, Math.max(1, Math.trunc(pageSize)))
+  const from = (safePage - 1) * safePageSize
+  const to = safePage * safePageSize - 1
+  if (category === 'saldo') {
+    const result = await supabase.from('itens_ata').select('id,ata_id,descricao,saldo_quantidade,quantidade_contratada', { count: 'exact' }).eq('municipio_id', municipalityId).lte('saldo_quantidade', 0).order('id').range(from, to)
+    if (result.error) throw new Error(result.error.message)
+    const total = result.count || 0
+    return { rows: (result.data || []).map((row) => ({ id: `saldo-${row.id}`, category, title: `Item ${row.id} · ata ${row.ata_id}`, detail: `${row.descricao || 'Item sem descrição'} · saldo ${row.saldo_quantidade} de ${row.quantidade_contratada} contratado`, severity: 'ALTA', date: null, pedidoId: null, occurrenceId: null })), page: safePage, pageSize: safePageSize, total, pageCount: Math.max(1, Math.ceil(total / safePageSize)), hasPrevious: safePage > 1, hasNext: safePage < Math.max(1, Math.ceil(total / safePageSize)) }
+  }
+  if (category === 'ocorrencia') {
+    const result = await supabase.from('pedidos_ocorrencias').select('id,pedido_id,tipo,severidade,descricao,created_at', { count: 'exact' }).eq('municipio_id', municipalityId).eq('resolvida', false).eq('bloqueante', true).order('created_at', { ascending: false }).range(from, to)
+    if (result.error) throw new Error(result.error.message)
+    const total = result.count || 0
+    return { rows: (result.data || []).map((row) => ({ id: `ocorrencia-${row.id}`, category, title: `${row.tipo} · pedido ${row.pedido_id}`, detail: row.descricao, severity: row.severidade, date: row.created_at, pedidoId: row.pedido_id, occurrenceId: row.id })), page: safePage, pageSize: safePageSize, total, pageCount: Math.max(1, Math.ceil(total / safePageSize)), hasPrevious: safePage > 1, hasNext: safePage < Math.max(1, Math.ceil(total / safePageSize)) }
+  }
+  const result = await supabase.from('pedidos').select('id,numero_pedido,data_prevista_entrega,status_aprovacao,estado_fluxo', { count: 'exact' }).eq('municipio_id', municipalityId).not('data_prevista_entrega', 'is', null).lt('data_prevista_entrega', new Date().toISOString().slice(0, 10)).not('status_aprovacao', 'in', '(ENCERRADO,CANCELADO,REJEITADO)').order('data_prevista_entrega').range(from, to)
+  if (result.error) throw new Error(result.error.message)
+  const total = result.count || 0
+  return { rows: (result.data || []).map((row) => ({ id: `atraso-${row.id}`, category, title: `Pedido ${row.numero_pedido || row.id}`, detail: `Previsão vencida em ${row.data_prevista_entrega} · estado ${row.estado_fluxo || row.status_aprovacao || 'não informado'}`, severity: 'ALTA', date: row.data_prevista_entrega, pedidoId: row.id, occurrenceId: null })), page: safePage, pageSize: safePageSize, total, pageCount: Math.max(1, Math.ceil(total / safePageSize)), hasPrevious: safePage > 1, hasNext: safePage < Math.max(1, Math.ceil(total / safePageSize)) }
 }

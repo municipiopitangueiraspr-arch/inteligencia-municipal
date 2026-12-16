@@ -1,0 +1,9 @@
+Contratos Supabase confirmados no projeto qgkjnzcqjhhqdgxmvtew em 15/12/2026:
+
+- compras_relatorio_pagina(p_relatorio text, p_periodo_inicio date, p_periodo_fim date, p_ata_id integer, p_orgao_id integer, p_offset integer, p_limite integer) retorna jsonb; limite máximo 100, paginação usa offset e retorna linhas, total_linhas, limite_aplicado, offset_aplicado e truncado.
+- compras_iniciar_exportacao_auditada(p_tipo_relatorio text, p_formato text, p_periodo_inicio date, p_periodo_fim date, p_filtros jsonb, p_quantidade_registros integer, p_correlacao_id text, p_request_id uuid) retorna uuid. Formatos CSV/PDF. Filtros allowlist: ata_id, orgao_id, limite_aplicado, truncado. Limite auditável 1..5000.
+- compras_finalizar_exportacao_auditada(p_request_id uuid, p_status text) retorna uuid; status final CONCLUIDA ou FALHOU.
+- compras_relatorios_catalogo() retorna jsonb com catálogo autorizado.
+- operações visuais já confirmadas: compras_resolver_ocorrencia, compras_atualizar_data_prevista_entrega, compras_conciliar_consumo_pedido_idempotente, compras_liberar_reserva_idempotente, compras_responder_devolucao_idempotente, compras_solicitar_estorno_idempotente, compras_aprovar_estorno_idempotente.
+
+Fonte: catálogo pg_proc e pg_get_functiondef do projeto Supabase qgkjnzcqjhhqdgxmvtew, consultado via Supabase MCP. Não há RPC específica de alertas no catálogo consultado; alertas precisam usar consultas RLS server-side existentes ou nova migration/RPC, sem simulação.

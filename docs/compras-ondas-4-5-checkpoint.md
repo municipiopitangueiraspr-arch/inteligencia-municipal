@@ -89,3 +89,15 @@ Validação executada neste checkpoint:
 - `git diff --check`: aprovado.
 
 Limitações declaradas: a retomada automática da jornada ativa ao reabrir o módulo ainda não foi conectada à interface; justificativas e metadados completos de edição dependem dos contratos existentes das RPCs; homologação autenticada com contas concorrentes permanece pendente. As jornadas de aprovação, entrega, ocorrência, saldo, reserva, devolução, estorno e conciliação continuam sendo as próximas migrações visuais.
+
+## Checkpoint adicional — relatórios auditados e filas server-side
+
+Data: 16/12/2026
+
+A camada de relatórios passou a consultar o catálogo oficial `compras_relatorios_catalogo` e a RPC `compras_relatorio_pagina`, com filtros de período, ata e órgão, paginação por janela, total retornado e indicação explícita de `truncado`. A interface não apresenta a janela parcial como se fosse uma exportação ilimitada: informa a página atual e a existência de limite interno do contrato. Os filtros de fornecedor, número do pedido e responsável permanecem indisponíveis porque não fazem parte da assinatura confirmada da RPC; não foram inventados argumentos no cliente.
+
+A exportação disponível nesta etapa é CSV da página atualmente consultada. Antes de criar o download, o cliente chama `compras_iniciar_exportacao_auditada` com `ata_id`, `orgao_id`, `limite_aplicado` e `truncado`, além do período, tipo, formato, contagem, correlação e `request_id`. Ao terminar, chama `compras_finalizar_exportacao_auditada` com `CONCLUIDA`; falhas após a abertura tentam registrar `FALHOU`. A interface nomeia a operação como “Exportar página CSV” para não sugerir extração além dos registros visualizados. PDF e exportação de todas as páginas ainda não estão expostos, pois exigem validação adicional do contrato e de retenção.
+
+Foi criada a fila navegável `Filas de alertas`, com três categorias server-side e paginação de até 100 linhas por requisição: itens de ata com `saldo_quantidade <= 0`, pedidos com `data_prevista_entrega` vencida e situação não encerrada/cancelada/rejeitada, e ocorrências não resolvidas marcadas como bloqueantes. Todas as consultas exigem `municipio_id`, usam `count: exact` e `range`, e a UI informa a fila e o total. Não foi criado job, push ou persistência de notificações porque o catálogo remoto não possui RPC de filas/alertas; a entrega implementada é uma consulta operacional paginada, não um mecanismo assíncrono de alertas.
+
+Validação deste checkpoint: `npm run build` aprovado; `npm run lint` terminou com código 0 e 7.577 avisos preexistentes/gerais, sem erros; `git diff --check` aprovado. `npm run test:governance-access` e `npm run test:pwa` aprovados. O projeto não possui suíte de testes de compras nem `test:h13`; homologação autenticada ponta a ponta, RLS entre municípios com contas dedicadas, concorrência real, auditoria pós-operação e benchmark ampliado continuam pendentes. O teste `test:census-territory` permanece com a falha histórica documentada na linha 169, fora desta alteração.
