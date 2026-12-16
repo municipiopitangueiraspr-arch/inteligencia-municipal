@@ -123,3 +123,16 @@ A fila passou a registrar eventos específicos na trilha `compras_eventos_audito
 A observação da resolução manual é armazenada em `registro_novo.observacao`, protegida pela mesma política administrativa de leitura da trilha. A resolução automática usa ator nulo e informa `origem: processador_assincrono`; o backfill inicial usa `origem: backfill_auditoria_fila`. A constraint de operações da trilha foi ampliada de forma compatível, preservando `INSERT/UPDATE/DELETE` e aceitando os novos eventos semânticos.
 
 Foram aplicadas as migrations `compras_alertas_audit`, `compras_alertas_audit_operations` e `compras_alertas_audit_backfill_v2` no Supabase. Os 84 alertas já existentes receberam eventos `ALERTA_CRIADO` de backfill. Novos sweeps, leituras e resoluções passam a gerar os eventos correspondentes dentro da mesma transação da alteração da fila.
+
+
+## Checkpoint adicional — permissões granulares da fila de alertas
+
+Data: 16/12/2026
+
+A fila passou a ter três tarefas estáveis e independentes no catálogo municipal: `compras.alertas.consultar`, `compras.alertas.marcar_lida` e `compras.alertas.resolver`. A concessão é armazenada em `municipal_assignment_tasks`, separada do vínculo ao módulo, com vigência, desativação e administrador responsável. A RPC `municipal_governance_save_task_grants` valida no servidor que cada tarefa pertence a um módulo associado à atribuição e não concede tarefas implicitamente pelo módulo.
+
+O helper `municipal_user_has_task(text)` resolve o acesso efetivo usando sessão autenticada, usuário ativo, atribuição vigente, papel e unidade ativos, módulo associado e grant vigente. Administradores de governança permanecem cobertos pelo bypass administrativo existente. A policy de SELECT da fila exige a tarefa ampla de consulta ou a tarefa de categoria correspondente (`saldos_insuficientes`, `atrasos` ou `ocorrencias_bloqueantes`). As RPCs de marcar como lido e resolver exigem, respectivamente, `compras.alertas.marcar_lida` e `compras.alertas.resolver`, sem confiar em flags do cliente. A confirmação explícita, a observação mínima na resolução e a auditoria transacional foram preservadas.
+
+Foram aplicadas no projeto Supabase `qgkjnzcqjhhqdgxmvtew` as migrations `202612160830_compras_alertas_task_permissions` e `202612160831_compras_alertas_task_enforcement`. O teste determinístico passou a verificar catálogo, tabela de grants, helper, RPCs protegidas e policy por categoria.
+
+Não foi criada uma tela nova de administração de grants nesta etapa: o repositório não possui uma tela de Governança que exponha o catálogo de tarefas nem serviço frontend para chamar `municipal_governance_save_task_grants`. Isso não reduz a proteção — a concessão já pode ser feita pela RPC administrativa —, mas a UX de seleção de tarefas para administradores continua uma lacuna de frontend explicitamente identificada. A homologação com usuário não administrador, revogação/expiração real e isolamento entre municípios depende de contas/fixtures autenticadas e permanece pendente.
