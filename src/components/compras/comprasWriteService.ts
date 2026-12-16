@@ -52,5 +52,7 @@ export function updateExpectedDelivery(pedidoId: number, date: string) { return 
 export function resolveOccurrence(occurrenceId: number, resolution: string) { return call('compras_resolver_ocorrencia', { p_ocorrencia_id: occurrenceId, p_resolucao: resolution }) }
 export function startAuditedExport(input: { report: string; format: 'CSV' | 'PDF'; from: string | null; to: string | null; filters: Record<string, unknown>; count: number }) { const requestId = requestIdValue(); return call('compras_iniciar_exportacao_auditada', { p_tipo_relatorio: input.report, p_formato: input.format, p_periodo_inicio: input.from, p_periodo_fim: input.to, p_filtros: input.filters, p_quantidade_registros: input.count, p_correlacao_id: requestId, p_request_id: requestId }).then((result) => ({ result, requestId })) }
 export function finishAuditedExport(requestId: string, status: 'CONCLUIDA' | 'FALHOU') { return call('compras_finalizar_exportacao_auditada', { p_request_id: requestId, p_status: status }) }
+export function markAlertRead(alertId: string) { return call('compras_marcar_alerta_lida', { p_alerta_id: alertId }) }
+export function resolveAlert(alertId: string, observation: string) { return call('compras_resolver_alerta', { p_alerta_id: alertId, p_observacao: observation }) }
 
 function requestIdValue() { return crypto.randomUUID() }

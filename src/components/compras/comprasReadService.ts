@@ -150,7 +150,7 @@ export type ComprasReportData = {
 export type ComprasReportPage = { report: string; rows: Record<string, unknown>[]; total: number; offset: number; limit: number; truncated: boolean; summary: Record<string, unknown>[] }
 
 export type ComprasAlertCategory = 'saldo' | 'atraso' | 'ocorrencia'
-export type ComprasAlert = { id: string; category: ComprasAlertCategory; title: string; detail: string; severity: string; date: string | null; pedidoId: number | null; occurrenceId: number | null }
+export type ComprasAlert = { id: string; category: ComprasAlertCategory; title: string; detail: string; severity: string; status: string; date: string | null; pedidoId: number | null; occurrenceId: number | null }
 
 export type ComprasPageResult<T> = {
   rows: T[]
@@ -445,20 +445,9 @@ export async function loadComprasAlertPage(municipalityId: string | null, catego
   const safePageSize = Math.min(100, Math.max(1, Math.trunc(pageSize)))
   const from = (safePage - 1) * safePageSize
   const to = safePage * safePageSize - 1
-  if (category === 'saldo') {
-    const result = await supabase.from('itens_ata').select('id,ata_id,descricao,saldo_quantidade,quantidade_contratada', { count: 'exact' }).eq('municipio_id', municipalityId).lte('saldo_quantidade', 0).order('id').range(from, to)
-    if (result.error) throw new Error(result.error.message)
-    const total = result.count || 0
-    return { rows: (result.data || []).map((row) => ({ id: `saldo-${row.id}`, category, title: `Item ${row.id} · ata ${row.ata_id}`, detail: `${row.descricao || 'Item sem descrição'} · saldo ${row.saldo_quantidade} de ${row.quantidade_contratada} contratado`, severity: 'ALTA', date: null, pedidoId: null, occurrenceId: null })), page: safePage, pageSize: safePageSize, total, pageCount: Math.max(1, Math.ceil(total / safePageSize)), hasPrevious: safePage > 1, hasNext: safePage < Math.max(1, Math.ceil(total / safePageSize)) }
-  }
-  if (category === 'ocorrencia') {
-    const result = await supabase.from('pedidos_ocorrencias').select('id,pedido_id,tipo,severidade,descricao,created_at', { count: 'exact' }).eq('municipio_id', municipalityId).eq('resolvida', false).eq('bloqueante', true).order('created_at', { ascending: false }).range(from, to)
-    if (result.error) throw new Error(result.error.message)
-    const total = result.count || 0
-    return { rows: (result.data || []).map((row) => ({ id: `ocorrencia-${row.id}`, category, title: `${row.tipo} · pedido ${row.pedido_id}`, detail: row.descricao, severity: row.severidade, date: row.created_at, pedidoId: row.pedido_id, occurrenceId: row.id })), page: safePage, pageSize: safePageSize, total, pageCount: Math.max(1, Math.ceil(total / safePageSize)), hasPrevious: safePage > 1, hasNext: safePage < Math.max(1, Math.ceil(total / safePageSize)) }
-  }
-  const result = await supabase.from('pedidos').select('id,numero_pedido,data_prevista_entrega,status_aprovacao,estado_fluxo', { count: 'exact' }).eq('municipio_id', municipalityId).not('data_prevista_entrega', 'is', null).lt('data_prevista_entrega', new Date().toISOString().slice(0, 10)).not('status_aprovacao', 'in', '(ENCERRADO,CANCELADO,REJEITADO)').order('data_prevista_entrega').range(from, to)
+  const typeByCategory: Record<ComprasAlertCategory, string> = { saldo: 'SALDO_INSUFICIENTE', atraso: 'ENTREGA_ATRASADA', ocorrencia: 'OCORRENCIA_BLOQUEANTE' }
+  const result = await supabase.from('compras_alertas').select('id,tipo,entidade,entidade_id,severidade,titulo,mensagem,status,detectado_em', { count: 'exact' }).eq('municipio_id', municipalityId).eq('tipo', typeByCategory[category]).in('status', ['ABERTA', 'LIDA']).order('severidade', { ascending: true }).order('detectado_em', { ascending: false }).range(from, to)
   if (result.error) throw new Error(result.error.message)
   const total = result.count || 0
-  return { rows: (result.data || []).map((row) => ({ id: `atraso-${row.id}`, category, title: `Pedido ${row.numero_pedido || row.id}`, detail: `Previsão vencida em ${row.data_prevista_entrega} · estado ${row.estado_fluxo || row.status_aprovacao || 'não informado'}`, severity: 'ALTA', date: row.data_prevista_entrega, pedidoId: row.id, occurrenceId: null })), page: safePage, pageSize: safePageSize, total, pageCount: Math.max(1, Math.ceil(total / safePageSize)), hasPrevious: safePage > 1, hasNext: safePage < Math.max(1, Math.ceil(total / safePageSize)) }
+  return { rows: (result.data || []).map((row) => ({ id: String(row.id), category, title: String(row.titulo), detail: String(row.mensagem), severity: String(row.severidade), status: String(row.status), date: row.detectado_em as string, pedidoId: row.entidade === 'pedidos' ? Number(row.entidade_id) : null, occurrenceId: row.entidade === 'pedidos_ocorrencias' ? Number(row.entidade_id) : null })), page: safePage, pageSize: safePageSize, total, pageCount: Math.max(1, Math.ceil(total / safePageSize)), hasPrevious: safePage > 1, hasNext: safePage < Math.max(1, Math.ceil(total / safePageSize)) }
 }

@@ -55,7 +55,7 @@ import { loadActiveJourney, saveJourney } from './journeys/journeyStore'
 import type { JourneyContext } from './journeys/journeyTypes'
 import { OrderJourneyPanel } from './OrderJourneyPanel'
 import { SensitiveOrderJourneyPanel } from './SensitiveOrderJourneyPanel'
-import { startAuditedExport, finishAuditedExport } from './comprasWriteService'
+import { startAuditedExport, finishAuditedExport, markAlertRead, resolveAlert } from './comprasWriteService'
 import { BalanceAdjustmentJourneyPanel } from './BalanceAdjustmentJourneyPanel'
 import { OrderOperationalJourneyPanel } from './OrderOperationalJourneyPanel'
 import './ComprasModule.css'
@@ -176,6 +176,7 @@ function AlertasPage({ municipalityId }: { municipalityId: string | null }) {
   const [pageNumber, setPageNumber] = useState(1)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [actionLoading, setActionLoading] = useState<string | null>(null)
   const pageSize = 25
   const labels: Record<ComprasAlertCategory, string> = { saldo: 'Saldo insuficiente', atraso: 'Entregas atrasadas', ocorrencia: 'Ocorrências bloqueantes' }
   const load = useCallback(async () => {
@@ -183,7 +184,18 @@ function AlertasPage({ municipalityId }: { municipalityId: string | null }) {
     try { setResult(await loadComprasAlertPage(municipalityId, category, pageNumber, pageSize)) } catch (reason) { setResult(null); setError(reason instanceof Error ? reason.message : 'Não foi possível consultar a fila de alertas.') } finally { setLoading(false) }
   }, [municipalityId, category, pageNumber])
   useEffect(() => { void load() }, [load])
-  return <section className="compras-page-section"><div className="compras-page-heading"><div><span className="compras-kicker">GOVERNANÇA E ESCALA</span><h2>Filas de alertas</h2><p>Consultas server-side, paginadas e limitadas ao município autenticado. Nenhum alerta é inferido no navegador.</p></div><button className="compras-secondary-button" type="button" onClick={() => void load()} disabled={loading}><RefreshCw size={14} className={loading ? 'compras-spin' : ''} /> Atualizar</button></div><div className="compras-filter-bar"><label><span>Fila</span><select aria-label="Tipo de fila de alertas" value={category} onChange={(event) => { setPageNumber(1); setCategory(event.target.value as ComprasAlertCategory) }}><option value="saldo">Saldo insuficiente</option><option value="atraso">Entregas atrasadas</option><option value="ocorrencia">Ocorrências bloqueantes</option></select></label></div>{error && <div className="compras-error" role="alert"><AlertTriangle size={16} />{error}<button type="button" onClick={() => void load()}>Tentar novamente</button></div>}{loading ? <div className="compras-loading" role="status"><RefreshCw className="compras-spin" size={19} /> Consultando fila autorizada…</div> : result && <><p className="compras-audit-count" aria-live="polite">{result.total.toLocaleString('pt-BR')} alerta(s) em “{labels[category]}” · página {result.page} de {result.pageCount}</p><div className="compras-table-panel"><table className="compras-table"><thead><tr><th>Alerta</th><th>Detalhe</th><th>Severidade</th><th>Referência</th></tr></thead><tbody>{result.rows.map((row) => <tr key={row.id}><td><strong>{row.title}</strong></td><td>{row.detail}</td><td><span className="compras-status warning">{statusLabel(row.severity)}</span></td><td>{row.pedidoId ? `Pedido ${row.pedidoId}` : row.occurrenceId ? `Ocorrência ${row.occurrenceId}` : '—'}</td></tr>)}</tbody></table>{!result.rows.length && <EmptyState title="Fila vazia" text="O backend não retornou alertas para esta fila e escopo." />}</div><PageControls result={result} onPageChange={setPageNumber} /></>}</section>
+  async function handleAlertAction(row: ComprasAlert, action: 'read' | 'resolve') {
+    if (action === 'resolve') {
+      const observation = window.prompt('Informe a observação da resolução (mínimo de 8 caracteres):')
+      if (!observation || !window.confirm('Confirmar a resolução deste alerta?')) return
+      setActionLoading(row.id)
+      try { await resolveAlert(row.id, observation); await load() } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível resolver o alerta.') } finally { setActionLoading(null) }
+      return
+    }
+    setActionLoading(row.id)
+    try { await markAlertRead(row.id); await load() } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível marcar o alerta como lido.') } finally { setActionLoading(null) }
+  }
+  return <section className="compras-page-section"><div className="compras-page-heading"><div><span className="compras-kicker">GOVERNANÇA E ESCALA</span><h2>Filas de alertas</h2><p>Fila persistida pelo backend, deduplicada por condição e processada automaticamente a cada cinco minutos.</p></div><button className="compras-secondary-button" type="button" onClick={() => void load()} disabled={loading}><RefreshCw size={14} className={loading ? 'compras-spin' : ''} /> Atualizar</button></div><div className="compras-filter-bar"><label><span>Fila</span><select aria-label="Tipo de fila de alertas" value={category} onChange={(event) => { setPageNumber(1); setCategory(event.target.value as ComprasAlertCategory) }}><option value="saldo">Saldo insuficiente</option><option value="atraso">Entregas atrasadas</option><option value="ocorrencia">Ocorrências bloqueantes</option></select></label></div>{error && <div className="compras-error" role="alert"><AlertTriangle size={16} />{error}<button type="button" onClick={() => void load()}>Tentar novamente</button></div>}{loading ? <div className="compras-loading" role="status"><RefreshCw className="compras-spin" size={19} /> Consultando fila persistida…</div> : result && <><p className="compras-audit-count" aria-live="polite">{result.total.toLocaleString('pt-BR')} alerta(s) em “{labels[category]}” · página {result.page} de {result.pageCount}</p><div className="compras-table-panel"><table className="compras-table"><thead><tr><th>Alerta</th><th>Detalhe</th><th>Severidade</th><th>Status</th><th>Referência</th><th>Ação</th></tr></thead><tbody>{result.rows.map((row) => <tr key={row.id}><td><strong>{row.title}</strong></td><td>{row.detail}</td><td><span className="compras-status warning">{statusLabel(row.severity)}</span></td><td>{statusLabel(row.status)}</td><td>{row.pedidoId ? `Pedido ${row.pedidoId}` : row.occurrenceId ? `Ocorrência ${row.occurrenceId}` : '—'}</td><td><div className="compras-quick-actions">{row.status === 'ABERTA' && <button className="compras-link-button" type="button" disabled={actionLoading === row.id} onClick={() => void handleAlertAction(row, 'read')}>Marcar lido</button>}<button className="compras-link-button" type="button" disabled={actionLoading === row.id} onClick={() => void handleAlertAction(row, 'resolve')}>Resolver</button></div></td></tr>)}</tbody></table>{!result.rows.length && <EmptyState title="Fila vazia" text="O backend não retornou alertas ativos para esta fila e escopo." />}</div><PageControls result={result} onPageChange={setPageNumber} /></>}</section>
 }
 
 function AuditoriaPage({ municipalityId }: { municipalityId: string | null }) {

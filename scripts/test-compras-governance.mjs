@@ -4,6 +4,7 @@ const read = (path) => readFileSync(path, 'utf8')
 const readService = read('src/components/compras/comprasReadService.ts')
 const moduleSource = read('src/components/compras/ComprasModule.tsx')
 const writeService = read('src/components/compras/comprasWriteService.ts')
+const queueMigration = read('supabase/migrations/202612160810_compras_alertas_queue.sql')
 const checkpoint = read('docs/compras-ondas-4-5-checkpoint.md')
 
 const assertions = [
@@ -11,9 +12,12 @@ const assertions = [
   ['catálogo usa RPC oficial', readService.includes("rpc('compras_relatorios_catalogo'")],
   ['filtros inválidos de ata são recusados', readService.includes('Informe um ID de ata válido.')],
   ['filtros inválidos de órgão são recusados', readService.includes('Informe um ID de órgão válido.')],
-  ['alerta de saldo tem paginação server-side', readService.includes("from('itens_ata')") && readService.includes("count: 'exact'") && readService.includes('.range(from, to)')],
-  ['alerta de atraso usa pedidos e data prevista', readService.includes("from('pedidos')") && readService.includes("data_prevista_entrega") && readService.includes("status_aprovacao")],
-  ['ocorrência bloqueante exige não resolvida', readService.includes("eq('resolvida', false).eq('bloqueante', true)")],
+  ['fila persistida tem paginação server-side', readService.includes("from('compras_alertas')") && readService.includes("count: 'exact'") && readService.includes('.range(from, to)')],
+  ['processador assíncrono usa deduplicação', queueMigration.includes('chave_deduplicacao') && queueMigration.includes('compras_processar_fila_alertas')],
+  ['processador agenda execução no pg_cron', queueMigration.includes("compras-processar-fila-alertas") && queueMigration.includes("*/5 * * * *")],
+  ['RLS restringe leitura ao município autorizado', queueMigration.includes('app_private.has_municipio_access(municipio_id)')],
+  ['fila oferece marcação como lida', writeService.includes('compras_marcar_alerta_lida')],
+  ['fila oferece resolução com observação', writeService.includes('compras_resolver_alerta')],
   ['exportação inicia com RPC auditada', writeService.includes("compras_iniciar_exportacao_auditada")],
   ['exportação finaliza com RPC auditada', writeService.includes("compras_finalizar_exportacao_auditada")],
   ['interface identifica exportação da página', moduleSource.includes('Exportar página CSV')],
