@@ -5,6 +5,8 @@ const readService = read('src/components/compras/comprasReadService.ts')
 const moduleSource = read('src/components/compras/ComprasModule.tsx')
 const writeService = read('src/components/compras/comprasWriteService.ts')
 const queueMigration = read('supabase/migrations/202612160810_compras_alertas_queue.sql')
+const auditMigration = read('supabase/migrations/202612160820_compras_alertas_audit.sql')
+const auditOperationsMigration = read('supabase/migrations/2026121608205_compras_alertas_audit_operations.sql')
 const checkpoint = read('docs/compras-ondas-4-5-checkpoint.md')
 
 const assertions = [
@@ -18,6 +20,10 @@ const assertions = [
   ['RLS restringe leitura ao município autorizado', queueMigration.includes('app_private.has_municipio_access(municipio_id)')],
   ['fila oferece marcação como lida', writeService.includes('compras_marcar_alerta_lida')],
   ['fila oferece resolução com observação', writeService.includes('compras_resolver_alerta')],
+  ['audita criação e reabertura', auditMigration.includes('ALERTA_CRIADO') && auditMigration.includes('ALERTA_REABERTO')],
+  ['audita leitura e resolução manual', auditMigration.includes('ALERTA_MARCADO_LIDO') && auditMigration.includes('ALERTA_RESOLVIDO_MANUALMENTE')],
+  ['audita resolução automática', auditMigration.includes('ALERTA_RESOLVIDO_AUTOMATICAMENTE')],
+  ['constraint permite operações semânticas da fila', auditOperationsMigration.includes('ALERTA_RESOLVIDO_AUTOMATICAMENTE')],
   ['exportação inicia com RPC auditada', writeService.includes("compras_iniciar_exportacao_auditada")],
   ['exportação finaliza com RPC auditada', writeService.includes("compras_finalizar_exportacao_auditada")],
   ['interface identifica exportação da página', moduleSource.includes('Exportar página CSV')],

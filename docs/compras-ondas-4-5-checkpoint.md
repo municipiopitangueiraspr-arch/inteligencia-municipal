@@ -113,3 +113,13 @@ A função `compras_processar_fila_alertas()` executa um sweep idempotente das t
 A interface agora lê `compras_alertas` com paginação server-side, exibe o status persistido e permite marcar um alerta como lido ou resolvê-lo com observação via RPC protegida. A resolução automática permanece separada da resolução manual para manter a origem do estado explícita.
 
 A migration local é `supabase/migrations/202612160810_compras_alertas_queue.sql`. A aplicação remota foi confirmada no projeto Supabase `qgkjnzcqjhhqdgxmvtew`. Persistem como decisões futuras as notificações externas (e-mail/push/webhook), atribuição individual por responsável e políticas de autorização mais específicas para resolução, caso o catálogo de tarefas municipal exija esse nível de granularidade.
+
+## Checkpoint adicional — auditoria transacional da fila de alertas
+
+Data: 16/12/2026
+
+A fila passou a registrar eventos específicos na trilha `compras_eventos_auditoria`. São auditados `ALERTA_CRIADO`, `ALERTA_REABERTO`, `ALERTA_MARCADO_LIDO`, `ALERTA_RESOLVIDO_MANUALMENTE` e `ALERTA_RESOLVIDO_AUTOMATICAMENTE`. Cada evento referencia o UUID do alerta como `entidade_id`, registra o município, o ator quando existe e a origem da operação.
+
+A observação da resolução manual é armazenada em `registro_novo.observacao`, protegida pela mesma política administrativa de leitura da trilha. A resolução automática usa ator nulo e informa `origem: processador_assincrono`; o backfill inicial usa `origem: backfill_auditoria_fila`. A constraint de operações da trilha foi ampliada de forma compatível, preservando `INSERT/UPDATE/DELETE` e aceitando os novos eventos semânticos.
+
+Foram aplicadas as migrations `compras_alertas_audit`, `compras_alertas_audit_operations` e `compras_alertas_audit_backfill_v2` no Supabase. Os 84 alertas já existentes receberam eventos `ALERTA_CRIADO` de backfill. Novos sweeps, leituras e resoluções passam a gerar os eventos correspondentes dentro da mesma transação da alteração da fila.
